@@ -1,0 +1,41 @@
+name: Validate balanced allocation fix
+on:
+  push:
+    branches: [codex/validate-balanced-score]
+permissions:
+  contents: read
+jobs:
+  score:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          ref: 9de3afe51ba833f0ac22ff4c6a18e2e60d593aa2
+          fetch-depth: 0
+      - uses: actions/setup-go@v3
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify tested source tree
+        run: test "$(git rev-parse 'HEAD^{tree}')" = e0e1b7fbe5fb081eb686cd549a116ae6be95fa2e
+      - name: Reproduce regressions before fix
+        shell: bash
+        run: |
+          file=pkg/scheduler/plugins/noderesourcetopology/balanced_allocation.go
+          git show 0849a02c933fc2b49c4d82efdd6691bf39343f0c:"$file" > "$file"
+          set +e
+          go test ./pkg/scheduler/plugins/noderesourcetopology -run '^(TestBalancedScoreFinite|TestScore)$' -count=1 > /tmp/before.log 2>&1
+          result=$?
+          set -e
+          cat /tmp/before.log
+          test "$result" -ne 0
+          grep -q -- '--- FAIL: TestBalancedScoreFinite' /tmp/before.log
+          grep -q -- '--- FAIL: TestScore' /tmp/before.log
+          git restore "$file"
+      - name: Full scheduler plugin package with race detector
+        run: go test -race ./pkg/scheduler/plugins/noderesourcetopology -count=1
+      - name: Vet scheduler plugin
+        run: go vet ./pkg/scheduler/plugins/noderesourcetopology
+      - name: Verify source unchanged
+        run: git diff --exit-code
